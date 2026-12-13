@@ -1,0 +1,5 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Termux:Boot runs this when the tablet starts up.
+termux-wake-lock
+sshd
+tmux new-session -d -s solar ~/solar-ev/run.sh

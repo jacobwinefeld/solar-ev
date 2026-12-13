@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Solar EV · Day plot</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --card: #ffffff; --ink: #191919; --muted: #666666; --line: #e3e5df; --grid: #ececea; --chip: #eceee8;
+    --solar: #f47230; --car: #257de0; --home: #00b894; --pw: #6a4ce2; --flow: #8a8f86; --gridfill: rgba(25,25,25,.28);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121411; --card: #191919; --ink: #efefef; --muted: #9c9c9c; --line: #2c3029; --grid: #262924; --chip: #252923;
+      --solar: #e76624; --car: #338ced; --home: #00a888; --pw: #9887ef; --flow: #7d8378; --gridfill: rgba(239,239,239,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  h1 { font-size: 20px; margin: 0 auto 0 0; }
+  a { color: var(--car); }
+  select, .btn { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 4px; margin-bottom: 10px; }
+  .ctitle { font-size: 13px; color: var(--muted); margin: 0 4px 2px; }
+  .legend { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 0 4px 4px; }
+  .swatch { display: inline-block; width: 14px; height: 10px; background: var(--gridfill); vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+  .key { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+  svg { display: block; width: 100%; touch-action: pan-y; }
+  svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .summary { font-size: 14px; color: var(--muted); margin: 2px 2px 12px; }
+  .summary b { color: var(--ink); }
+  #tip {
+    position: fixed; pointer-events: none; background: var(--card); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none;
+    font-variant-numeric: tabular-nums; min-width: 170px; z-index: 5;
+  }
+  #tip .t { color: var(--muted); margin-bottom: 4px; }
+  #tip .r { display: flex; align-items: center; gap: 6px; }
+  #tip .r b { margin-left: auto; padding-left: 12px; }
+  #msg { color: var(--muted); padding: 24px 4px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="/" style="text-decoration:none">← Dashboard</a>
+    <h1 style="flex-basis:100%">Day plot</h1>
+    <select id="day" style="flex:1"></select>
+    <a class="btn" id="raw" target="_blank">Raw data</a>
+    <label class="btn" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="smooth">Smooth</label>
+  </header>
+  <div class="summary" id="summary"></div>
+  <div id="msg">Loading…</div>
+  <div id="charts" style="display:none">
+    <div class="card">
+      <div class="ctitle">Power (kW)</div>
+      <div class="legend">
+        <span><span class="key" style="border-color:var(--solar)"></span>Solar</span>
+        <span><span class="key" style="border-color:var(--car)"></span>Car charging</span>
+        <span><span class="key" style="border-color:var(--home)"></span>Home use (without car)</span>
+        <span><span class="swatch"></span>Grid import</span>
+      </div>
+      <svg id="cPower"></svg>
+    </div>
+    <div class="card">
+      <div class="ctitle">Powerwall flow (kW): up = charging, down = discharging</div>
+      <svg id="cFlow"></svg>
+    </div>
+    <div class="card">
+      <div class="ctitle">Powerwall charge (%)</div>
+      <svg id="cLevel"></svg>
+    </div>
+  </div>
+</main>
+<div id="tip"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+let rows = [], rawRows = [], hoverIdx = null;
+
+// ---------- data ----------
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const head = lines.shift().split(",");
+  const num = v => (v === "" || v == null ? null : Number(v));
+  return lines.map(l => {
+    const c = l.split(","), o = {};
+    head.forEach((h, i) => { o[h] = c[i]; });
+    const [hh, mm, ss] = o.time.slice(11).split(":").map(Number);
+    const solar = num(o.solar_w), home = num(o.home_w), car = num(o.car_kw), batt = num(o.battery_w);
+    return {
+      t: hh + mm / 60 + ss / 3600, time: o.time.slice(11, 16),
+      solar: solar == null ? null : solar / 1000,
+      car: car == null ? 0 : car,
+      home: home == null ? null : Math.max(0, home / 1000 - (car || 0)),
+      flow: batt == null ? null : -batt / 1000,      // + charging, - discharging
+      level: num(o.pw_pct), setA: num(o.set_a), mode: o.mode, action: o.action,
+      grid: num(o.grid_w),
+      gridImp: num(o.grid_w) == null ? null : Math.max(0, num(o.grid_w)) / 1000,
+    };
+  });
+}
+
+async function loadDays() {
+  const days = await (await fetch("/api/logs", { cache: "no-store" })).json();
+  const today = new Date().toLocaleDateString("en-CA");
+  const want = new URLSearchParams(location.search).get("date") || (days[0] && days[0].date);
+  $("day").innerHTML = "";
+  days.forEach(d => {
+    const o = document.createElement("option");
+    o.value = d.date; o.textContent = d.date === today ? "Today (so far)" : d.date;
+    $("day").appendChild(o);
+  });
+  if (!days.length) { $("msg").textContent = "No logs yet."; return; }
+  $("day").value = days.some(d => d.date === want) ? want : days[0].date;
+  loadDay();
+}
+
+async function loadDay() {
+  const d = $("day").value;
+  history.replaceState(null, "", `/plot?date=${d}`);
+  $("raw").href = `/logs/${d}.csv`;
+  $("msg").style.display = ""; $("msg").textContent = "Loading…"; $("charts").style.display = "none";
+  const r = await fetch(`/logs/${d}.csv`, { cache: "no-store" });
+  if (!r.ok) { $("msg").textContent = "Couldn't load that day."; return; }
+  rawRows = parseCSV(await r.text());
+  applySmoothing();
+  if (rows.length < 2) { $("msg").textContent = "Not enough data for this day yet."; return; }
+  $("msg").style.display = "none"; $("charts").style.display = "";
+  summarize(); draw();
+}
+
+function summarize() {
+  let solarKWh = 0, carKWh = 0, drainKWh = 0, gridKWh = 0;
+  for (let i = 1; i < rawRows.length; i++) {
+    const dt = rawRows[i].t - rawRows[i - 1].t;
+    if (dt <= 0 || dt > 0.05) continue;            // skip gaps (program offline)
+    const a = rawRows[i - 1];
+    solarKWh += (a.solar || 0) * dt; carKWh += (a.car || 0) * dt;
+    if (a.car > 0 && a.flow < 0) drainKWh += -a.flow * dt;
+    gridKWh += (a.gridImp || 0) * dt;
+  }
+  const s = $("summary"); s.textContent = "";
+  const add = (label, val) => { const b = document.createElement("b"); b.textContent = val; s.append(label, b, "  ·  "); };
+  add("Solar ", `${solarKWh.toFixed(1)} kWh`);
+  add("Car ", `${carKWh.toFixed(1)} kWh`);
+  add("Powerwall used while charging ", `${drainKWh.toFixed(1)} kWh`);
+  add("Grid import ", `${gridKWh.toFixed(1)} kWh`);
+  s.lastChild.remove();
+}
+
+// ---------- optional smoothing: 5-minute rolling median of the power lines ----------
+// Removes 1-2 minute spikes (microwave, kettle) so the underlying pattern shows.
+const SMOOTH_H = 5 / 60;
+function median(a) { const b = a.slice().sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
+function applySmoothing() {
+  if (!$("smooth").checked) { rows = rawRows; return; }
+  const keys = ["solar", "car", "home", "flow", "gridImp"];
+  let lo = 0, hi = 0;
+  rows = rawRows.map((r, i) => {
+    while (rawRows[lo].t < r.t - SMOOTH_H / 2) lo++;
+    while (hi + 1 < rawRows.length && rawRows[hi + 1].t <= r.t + SMOOTH_H / 2) hi++;
+    const o = { ...r };
+    keys.forEach(k => {
+      const vals = [];
+      for (let j = lo; j <= hi; j++) if (rawRows[j][k] != null) vals.push(rawRows[j][k]);
+      o[k] = vals.length ? median(vals) : null;
+    });
+    return o;
+  });
+}
+
+// ---------- drawing ----------
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function niceMax(v, step) { return Math.max(step, Math.ceil(v / step) * step); }
+
+function makeX(width, left, right) {
+  const t0 = Math.floor(rows[0].t), t1 = Math.ceil(rows[rows.length - 1].t);
+  const span = Math.max(1, t1 - t0);
+  return { t0, t1, X: t => left + (t - t0) / span * (width - left - right) };
+}
+
+function axes(svg, X, t0, t1, H, top, bottom, yTicks, Y, fmt) {
+  const g = el("g", {}, svg), w = svg.clientWidth;
+  yTicks.forEach(v => {
+    el("line", { x1: 36, x2: w - 12, y1: Y(v), y2: Y(v), stroke: v === 0 ? css("--muted") : css("--grid"), "stroke-width": v === 0 ? 1 : 1 }, g);
+    const tx = el("text", { x: 30, y: Y(v) + 4, "text-anchor": "end" }, g); tx.textContent = fmt(v);
+  });
+  const stepH = (t1 - t0) > 12 ? 3 : (t1 - t0) > 6 ? 2 : 1;
+  for (let h = Math.ceil(t0 / stepH) * stepH; h <= t1; h += stepH) {
+    const tx = el("text", { x: X(h), y: H - 6, "text-anchor": "middle" }, g);
+    tx.textContent = h === 0 || h === 24 ? "12a" : h === 12 ? "12p" : h < 12 ? `${h}a` : `${h - 12}p`;
+  }
+}
+
+function pathFor(X, Y, key) {
+  let d = "", pen = false;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], v = r[key];
+    const gap = i > 0 && rows[i].t - rows[i - 1].t > 0.05;
+    if (v == null || gap) { pen = false; if (v == null) continue; }
+    d += `${pen ? "L" : "M"}${X(r.t).toFixed(1)} ${Y(v).toFixed(1)}`; pen = true;
+  }
+  return d;
+}
+
+function lineChart(svg, H, series, yMax, step, fmt, minY = 0, opts = {}) {
+  svg.innerHTML = ""; svg.setAttribute("height", H);
+  const w = svg.clientWidth, top = 8, bottom = 22;
+  const { t0, t1, X } = makeX(w, 36, 12);
+  const Y = v => top + (1 - (v - minY) / (yMax - minY)) * (H - top - bottom);
+  const ticks = []; for (let v = minY; v <= yMax + 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  axes(svg, X, t0, t1, H, top, bottom, ticks, Y, fmt);
+  if (opts.gridArea) {
+    let d = `M${X(rows[0].t)} ${Y(0)}`;
+    rows.forEach((r, i) => {
+      const gap = i > 0 && r.t - rows[i - 1].t > 0.05;
+      d += `L${X(r.t).toFixed(1)} ${Y(gap || r.gridImp == null ? 0 : r.gridImp).toFixed(1)}`;
+    });
+    d += `L${X(rows[rows.length - 1].t)} ${Y(0)}Z`;
+    el("path", { d, fill: css("--gridfill") }, svg);
+  }
+  if (opts.events) {
+    const names = { auto: "Auto on", off: "Auto off", override: "EV override", paused: "EV override" };
+    let lastX = -1e9, lane = 0;
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].mode === rows[i - 1].mode || !rows[i].mode) continue;
+      const x = X(rows[i].t);
+      lane = x - lastX < 58 ? (lane + 1) % 3 : 0; lastX = x;
+      el("line", { x1: x, x2: x, y1: top, y2: H - bottom, stroke: css("--muted"), "stroke-width": 1, "stroke-dasharray": "4 3" }, svg);
+      const nearEdge = x > svg.clientWidth - 90;     // flip the label left of its line near the right edge
+      const tx = el("text", { x: nearEdge ? x - 3 : x + 3, y: top + 10 + lane * 12, "font-size": 10.5, "text-anchor": nearEdge ? "end" : "start" }, svg);
+      tx.textContent = names[rows[i].mode] || rows[i].mode;
+    }
+  }
+  series.forEach(s => el("path", { d: pathFor(X, Y, s.key), fill: "none", stroke: css(s.color), "stroke-width": 2, "stroke-linejoin": "round" }, svg));
+  const cross = el("line", { y1: top, y2: H - bottom, stroke: css("--muted"), "stroke-width": 1, visibility: "hidden" }, svg);
+  const dots = series.map(s => el("circle", { r: 4.5, fill: css(s.color), stroke: css("--card"), "stroke-width": 2, visibility: "hidden" }, svg));
+  return { svg, X, Y, cross, dots, series };
+}
+
+function flowChart(svg, H) {
+  svg.innerHTML = ""; svg.setAttribute("height", H);
+  const w = svg.clientWidth, top = 8, bottom = 22;
+  const { t0, t1, X } = makeX(w, 36, 12);
+  const m = niceMax(Math.max(1, ...rows.map(r => Math.abs(r.flow || 0))), 1);
+  const Y = v => top + (1 - (v + m) / (2 * m)) * (H - top - bottom);
+  axes(svg, X, t0, t1, H, top, bottom, [-m, 0, m], Y, v => (v > 0 ? "+" : "") + v);
+  // area about zero: one filled shape, so 4000+ points stay light
+  let d = `M${X(rows[0].t)} ${Y(0)}`;
+  rows.forEach((r, i) => {
+    const gap = i > 0 && r.t - rows[i - 1].t > 0.05;
+    const v = gap || r.flow == null ? 0 : r.flow;
+    d += `L${X(r.t).toFixed(1)} ${Y(v).toFixed(1)}`;
+  });
+  d += `L${X(rows[rows.length - 1].t)} ${Y(0)}Z`;
+  el("path", { d, fill: css("--flow"), "fill-opacity": 0.55, stroke: css("--flow"), "stroke-width": 1 }, svg);
+  const cross = el("line", { y1: top, y2: H - bottom, stroke: css("--muted"), "stroke-width": 1, visibility: "hidden" }, svg);
+  return { svg, X, Y, cross, dots: [], series: [] };
+}
+
+let charts = [];
+function draw() {
+  const pMax = niceMax(Math.max(1, ...rows.map(r => Math.max(r.solar || 0, r.car || 0, r.home || 0, r.gridImp || 0))), 2);
+  charts = [
+    lineChart($("cPower"), 240, [
+      { key: "solar", color: "--solar" }, { key: "car", color: "--car" }, { key: "home", color: "--home" },
+    ], pMax, pMax > 8 ? 4 : 2, v => v, 0, { gridArea: true, events: true }),
+    flowChart($("cFlow"), 130),
+    lineChart($("cLevel"), 130, [{ key: "level", color: "--pw" }],
+      100, 25, v => v, Math.max(0, Math.floor(Math.min(...rows.map(r => r.level ?? 100)) / 25) * 25)),
+  ];
+  charts.forEach(c => bindHover(c));
+  if (hoverIdx != null) showAt(hoverIdx);
+}
+
+// ---------- hover: one crosshair across all three charts, one tooltip ----------
+function nearestIdx(t) {
+  let lo = 0, hi = rows.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (rows[mid].t < t) lo = mid; else hi = mid; }
+  return Math.abs(rows[lo].t - t) < Math.abs(rows[hi].t - t) ? lo : hi;
+}
+function bindHover(c) {
+  const move = e => {
+    const box = c.svg.getBoundingClientRect();
+    const x = e.clientX - box.left, w = box.width;
+    const { t0, t1 } = makeX(w, 36, 12);
+    const t = t0 + (x - 36) / (w - 48) * (t1 - t0);
+    showAt(nearestIdx(t), e.clientX, e.clientY);
+  };
+  c.svg.onpointermove = move; c.svg.onpointerdown = move;
+  c.svg.onpointerleave = () => hide();
+}
+function showAt(i, px, py) {
+  hoverIdx = i; const r = rows[i];
+  charts.forEach(c => {
+    c.cross.setAttribute("x1", c.X(r.t)); c.cross.setAttribute("x2", c.X(r.t)); c.cross.setAttribute("visibility", "visible");
+    c.dots.forEach((d, k) => {
+      const v = r[c.series[k].key];
+      if (v == null) { d.setAttribute("visibility", "hidden"); return; }
+      d.setAttribute("cx", c.X(r.t)); d.setAttribute("cy", c.Y(v)); d.setAttribute("visibility", "visible");
+    });
+  });
+  const tip = $("tip"); tip.textContent = "";
+  const t = document.createElement("div"); t.className = "t";
+  const modeName = { auto: "auto on", override: "EV override", paused: "EV override", off: "auto off" }[r.mode] || "";
+  t.textContent = [r.time, modeName, r.action].filter(Boolean).join(" · "); tip.appendChild(t);
+  const row = (color, label, val) => {
+    const d = document.createElement("div"); d.className = "r";
+    const k = document.createElement("span"); k.className = "key"; k.style.borderColor = `var(${color})`;
+    const l = document.createElement("span"); l.textContent = label;
+    const b = document.createElement("b"); b.textContent = val;
+    d.append(k, l, b); tip.appendChild(d);
+  };
+  const kw = v => v == null ? "--" : `${v.toFixed(2)} kW`;
+  row("--solar", "Solar", kw(r.solar));
+  row("--car", "Car", `${kw(r.car)}${r.setA != null && r.car > 0 ? ` (${r.setA} A)` : ""}`);
+  row("--home", "Home", kw(r.home));
+  row("--flow", r.flow != null && r.flow < 0 ? "Powerwall out" : "Powerwall in", kw(r.flow == null ? null : Math.abs(r.flow)));
+  row("--pw", "Powerwall", r.level == null ? "--" : `${r.level.toFixed(1)}%`);
+  row("--muted", r.grid != null && r.grid < -50 ? "Grid export" : "Grid import", kw(r.grid == null ? null : Math.abs(r.grid) / 1000));
+  if (px != null) {
+    tip.style.display = "block";
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let x = px + 14, y = py - th - 14;
+    if (x + tw > innerWidth - 8) x = px - tw - 14;
+    if (y < 8) y = py + 18;
+    tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${y}px`;
+  }
+}
+function hide() {
+  $("tip").style.display = "none";
+  charts.forEach(c => { c.cross.setAttribute("visibility", "hidden"); c.dots.forEach(d => d.setAttribute("visibility", "hidden")); });
+}
+
+$("day").addEventListener("change", () => { hoverIdx = null; hide(); loadDay(); });
+try { $("smooth").checked = localStorage.getItem("smooth") === "1"; } catch (e) {}
+$("smooth").addEventListener("change", () => {
+  try { localStorage.setItem("smooth", $("smooth").checked ? "1" : "0"); } catch (e) {}
+  if (!rawRows.length) return;
+  hoverIdx = null; hide(); applySmoothing(); summarize(); draw();
+});
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => rows.length > 1 && draw(), 150); });
+loadDays();
+</script>
+</body>
+</html>

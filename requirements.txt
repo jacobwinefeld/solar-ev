@@ -1,0 +1,5 @@
+pypowerwall
+flask
+websocket-client
+requests
+certifi

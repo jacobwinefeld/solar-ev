@@ -1,0 +1,17 @@
+# Never upload logins or passwords
+config.json
+.pypowerwall.auth
+.pypowerwall.site
+
+# Tesla login helper and downloads (covers the tesla_auth-aarch64-apple-darwin folder)
+tesla_auth*
+*.tar.xz
+
+# Created while running
+settings.json
+logs/
+
+# Python and macOS clutter
+__pycache__/
+*.pyc
+.DS_Store

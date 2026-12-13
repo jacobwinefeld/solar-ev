@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Solar EV</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --card: #ffffff; --ink: #1d211c; --muted: #6b7068; --line: #e3e5df;
+    --solar: #d99a00; --good: #2f8f4e; --bad: #c2412d; --accent: #2a5bd7; --chip: #eceee8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121411; --card: #1b1e1a; --ink: #eef0ea; --muted: #9aa094; --line: #2c3029;
+      --solar: #f0b429; --good: #4cc274; --bad: #ef6a55; --accent: #6f95ff; --chip: #252923;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 12px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .links { display: flex; gap: 10px; font-size: 13px; color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 5px; vertical-align: 1px; }
+  .dot.ok { background: var(--good); } .dot.bad { background: var(--bad); }
+  .mode { background: var(--chip); border-radius: 10px; padding: 10px 12px; font-size: 14px; color: var(--muted); margin-bottom: 14px; }
+  .mode b { color: var(--ink); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 18px 2px 8px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .label { font-size: 13px; color: var(--muted); }
+  .big { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 15px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .sub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sub.good { color: var(--good); } .sub.bad { color: var(--bad); }
+  .solar .big { color: var(--solar); }
+  .note { font-size: 12px; color: var(--muted); margin: 8px 2px 0; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .row:first-of-type { border-top: 0; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--chip); }
+  .pill.charging { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+  .pill.stopped, .pill.unplugged { color: var(--muted); }
+  .controls { margin-top: 10px; }
+  .amps { display: flex; align-items: center; gap: 8px; }
+  .amps input[type=number] {
+    width: 80px; font-size: 22px; font-weight: 600; text-align: center; padding: 8px 6px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink);
+  }
+  input[type=range] { width: 100%; margin: 14px 0 6px; accent-color: var(--accent); }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 11px 14px; cursor: pointer;
+    background: var(--chip); color: var(--ink);
+  }
+  button.primary { background: var(--accent); color: #fff; }
+  button.go { background: var(--good); color: #fff; }
+  button.halt { background: var(--bad); color: #fff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .step { width: 44px; padding: 11px 0; font-size: 20px; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .presets button { padding: 6px 10px; font-size: 14px; }
+  .log { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .log div { padding: 5px 0; border-top: 1px solid var(--line); }
+  .log div:first-child { border-top: 0; }
+  .log span { color: var(--muted); margin-right: 8px; }
+  .autohead { display: flex; align-items: center; justify-content: space-between; }
+  .autohead .title { font-size: 18px; font-weight: 650; }
+  .switch { position: relative; width: 52px; height: 30px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .2s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .switch input:checked + span { background: var(--good); }
+  .switch input:checked + span::before { transform: translateX(22px); }
+  .state { font-size: 14px; color: var(--muted); margin: 8px 0 4px; min-height: 20px; }
+  .state.paused { color: var(--solar); }
+  .srow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; font-size: 15px; }
+  .stepper { display: flex; align-items: center; gap: 8px; flex: none; }
+  .stepper b { min-width: 52px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .logpick { display: flex; gap: 8px; margin-top: 6px; }
+  .logpick select { flex: 1; min-width: 0; font: inherit; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .btnlink { font-weight: 600; border-radius: 10px; padding: 10px 14px; background: var(--chip); color: var(--ink); text-decoration: none; }
+  .setting { margin-top: 12px; }
+  #ampsControls.off { opacity: 0.35; pointer-events: none; }
+  .setting .top { display: flex; justify-content: space-between; font-size: 14px; }
+  .setting .top b { font-variant-numeric: tabular-nums; }
+  .setting input[type=range] { margin: 8px 0 0; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+    padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90%;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Solar EV</h1>
+    <div class="links">
+      <span><span class="dot" id="teslaDot"></span>Tesla</span>
+      <span><span class="dot" id="evDot"></span>Charger</span>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="autohead">
+      <span class="title">Auto (spare solar)</span>
+      <label class="switch"><input type="checkbox" id="autoOn"><span></span></label>
+    </div>
+    <div class="state" id="autoState">--</div>
+    <button class="primary" id="resumeBtn" style="display:none;margin-top:6px">Resume auto</button>
+  </div>
+
+  <h2>Home energy</h2>
+  <div class="grid">
+    <div class="card solar"><div class="label">Solar</div><div class="big" id="solar">--</div><div class="sub">&nbsp;</div></div>
+    <div class="card"><div class="label">Home use</div><div class="big" id="home">--</div><div class="sub" id="homeSub">&nbsp;</div></div>
+    <div class="card"><div class="label">Powerwall</div><div class="big" id="level">--</div><div class="sub" id="batt">&nbsp;</div></div>
+    <div class="card"><div class="label">Grid</div><div class="big" id="grid">--</div><div class="sub" id="gridSub">&nbsp;</div></div>
+  </div>
+  <div class="note" id="teslaNote">&nbsp;</div>
+
+  <h2>Charger</h2>
+  <div class="card">
+    <div class="row"><span>Status</span><span class="pill" id="status">--</span></div>
+    <div class="row"><span>Car drawing</span><span id="amps">--</span></div>
+    <div class="row"><span>Current setting</span><span id="setA">--</span></div>
+    <div class="row"><span>Voltage</span><span id="volts">--</span></div>
+    <div class="row"><span>This session</span><span id="session">--</span></div>
+  </div>
+  <div class="note" id="evNote">&nbsp;</div>
+
+  <h2>History</h2>
+  <div class="card">
+    <div class="logpick" style="margin-top:0">
+      <select id="logDay"><option>Loading…</option></select>
+      <a class="btnlink" id="logView">Plot</a>
+      <a class="btnlink" id="logDl">Download</a>
+    </div>
+    <div class="hint">One log per day, kept for 30 days.</div>
+  </div>
+
+  <h2>Manual override</h2>
+  <div class="card">
+    <div class="hint" id="manualHint" style="margin-top:0">&nbsp;</div>
+    <div id="ampsControls" class="controls">
+      <div class="amps">
+        <button class="step" id="minus">−</button>
+        <input type="number" id="ampsIn" min="1" max="40" step="1" value="6" inputmode="numeric">
+        <button class="step" id="plus">+</button>
+        <span class="label">A</span>
+      </div>
+      <div class="presets" style="margin-top:10px">
+        <button data-a="6">6</button><button data-a="12">12</button><button data-a="16">16</button>
+        <button data-a="24">24</button><button data-a="32">32</button><button data-a="40">40</button>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="go" id="startBtn">Start charging</button>
+      <button class="halt" id="stopBtn">Stop charging</button>
+    </div>
+  </div>
+
+  <h2>Settings</h2>
+  <div class="card">
+    <div class="srow">
+      <div><div>Charge car only when Powerwall is at least</div><div class="sub">Below this, the Powerwall charges first.</div></div>
+      <div class="stepper"><button class="step" id="pwMinDown">−</button><b id="pwMinVal">--</b><button class="step" id="pwMinUp">+</button></div>
+    </div>
+    <div class="srow">
+      <div><div>Max charging current</div><div class="sub">Auto mode never goes above this.</div></div>
+      <div class="stepper"><button class="step" id="maxADown">−</button><b id="maxAVal">--</b><button class="step" id="maxAUp">+</button></div>
+    </div>
+    <div class="srow">
+      <div><div>Response time</div><div class="sub">Changes shorter than about half this (a microwave, a passing cloud) are ignored.</div></div>
+      <div class="stepper"><button class="step" id="winDown">−</button><b id="winVal">--</b><button class="step" id="winUp">+</button></div>
+    </div>
+    <div class="hint" id="fixedVals">&nbsp;</div>
+  </div>
+
+  <h2>Activity</h2>
+  <div class="card log" id="log"><div>Waiting for data…</div></div>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastTouched = 0;          // don't overwrite the amps box while someone is using it
+let settingsTouched = 0;      // same for the auto settings sliders
+let maxA = 40;
+let ampsTimer = null, settingsTimer = null;
+let autoActive = false;
+let charging = false;
+
+const kw = w => w == null ? "--" : (Math.abs(w) / 1000).toFixed(1);
+const ago = (t, now) => t ? Math.max(0, Math.round(now - t)) + " s ago" : "never";
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+function setAmpsUI(a) {
+  a = Math.max(1, Math.min(maxA, Math.round(a)));
+  $("ampsIn").value = a;
+}
+
+function render(d) {
+  const T = d.tesla, C = d.charger, now = d.now;
+
+  // Tesla
+  const tFresh = T.last_update && now - T.last_update < 120;
+  $("teslaDot").className = "dot " + (tFresh ? "ok" : "bad");
+  $("solar").innerHTML = `${kw(T.solar_w)}<small>kW</small>`;
+  $("home").innerHTML = `${kw(T.home_w)}<small>kW</small>`;
+  $("homeSub").textContent = C.power_kw ? `incl. car ${C.power_kw.toFixed(1)} kW` : " ";
+  $("level").innerHTML = T.level_pct == null ? "--" : `${T.level_pct.toFixed(0)}<small>%</small>`;
+  const b = T.battery_w, g = T.grid_w;
+  if (b == null) { $("batt").textContent = " "; $("batt").className = "sub"; }
+  else if (b < -50) { $("batt").textContent = `Charging ${kw(b)} kW`; $("batt").className = "sub good"; }
+  else if (b > 50) { $("batt").textContent = `Discharging ${kw(b)} kW`; $("batt").className = "sub bad"; }
+  else { $("batt").textContent = "Idle"; $("batt").className = "sub"; }
+  $("grid").innerHTML = `${kw(g)}<small>kW</small>`;
+  if (g == null) $("gridSub").textContent = " ";
+  else if (g > 50) { $("gridSub").textContent = "Importing"; $("gridSub").className = "sub bad"; }
+  else if (g < -50) { $("gridSub").textContent = "Exporting"; $("gridSub").className = "sub good"; }
+  else { $("gridSub").textContent = "None"; $("gridSub").className = "sub"; }
+  const exportNames = { never: "off (no solar export)", pv_only: "solar only", battery_ok: "solar and battery" };
+  const exp = T.grid_export ? `Grid export setting: ${exportNames[T.grid_export] || T.grid_export}. ` : "";
+  $("teslaNote").textContent = T.error ? `Tesla error: ${T.error}` : `${exp}Updated ${ago(T.last_update, now)}.`;
+
+  // Charger
+  const cFresh = C.connected && C.last_update && now - C.last_update < 120;
+  $("evDot").className = "dot " + (cFresh ? "ok" : "bad");
+  const st = $("status"); st.textContent = C.connected ? C.status : "offline"; st.className = "pill " + C.status.replace(" ", "");
+  $("amps").textContent = C.amps == null ? "--" : `${C.amps.toFixed(1)} A · ${(C.power_kw || 0).toFixed(2)} kW`;
+  $("setA").textContent = C.set_current_a == null ? "--" : `${C.set_current_a.toFixed(0)} A`;
+  $("volts").textContent = C.voltage == null ? "--" : `${C.voltage.toFixed(0)} V`;
+  $("session").textContent = C.session_kwh == null ? "--" : `${C.session_kwh.toFixed(2)} kWh${C.session_duration ? " · " + C.session_duration : ""}`;
+  if (C.current_max_a) { maxA = C.current_max_a; $("ampsIn").max = maxA; }
+  charging = C.connected && C.status_code === "2";
+  $("ampsControls").className = "controls" + (charging ? "" : " off");
+  $("ampsIn").disabled = !charging;
+  if (Date.now() - lastTouched > 10000 && C.set_current_a != null) setAmpsUI(C.set_current_a);
+  $("startBtn").disabled = !C.connected || !(C.status_code === "1" || C.status_code === "3");
+  $("stopBtn").disabled = !C.connected || C.status_code !== "2";
+  $("evNote").textContent = C.connected ? `Updated ${ago(C.last_update, now)}.` : "Not connected to EVIQO; retrying.";
+
+  // Auto
+  const A = d.auto;
+  autoActive = A.enabled && !A.paused;
+  $("autoOn").checked = A.enabled;
+  $("autoState").textContent = A.state_text;
+  $("autoState").className = "state" + (A.paused ? " paused" : "");
+  $("resumeBtn").style.display = A.enabled && A.paused ? "" : "none";
+  winChoices = A.window_choices || winChoices;
+  if (Date.now() - settingsTouched > 5000) { pwMin = A.pw_min; maxSet = A.max_amps; winSet = A.window_min; showSettings(); }
+  $("fixedVals").textContent = `Fixed in controller.py: room for late sun ${A.room_pct}% (the Powerwall is held at ${Math.max(A.pw_min, 100 - A.room_pct)}% while the car charges), minimum current ${A.min_amps} A.`;
+  $("manualHint").textContent = !charging
+    ? (autoActive ? "Tap Start charging to take over from auto (EV override until the car is unplugged). The current can be set once charging."
+                  : "Tap Start charging, then set the current. Changes apply automatically.")
+    : (autoActive ? "Auto is controlling the charger. Changing anything here starts an EV override until the car is unplugged."
+                  : "Changes apply automatically.");
+
+  // Log
+  $("log").innerHTML = d.events.length
+    ? d.events.map(e => `<div><span>${e.t}</span>${e.msg.replace(/</g, "&lt;")}</div>`).join("")
+    : "<div>No activity yet.</div>";
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    render(await r.json());
+  } catch (e) {
+    $("teslaDot").className = "dot bad"; $("evDot").className = "dot bad";
+    $("evNote").textContent = "Can't reach the dashboard program. Is app.py running?";
+  }
+}
+
+async function send(body, okMsg) {
+  try {
+    const r = await fetch("/api/charger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    toast(j.ok ? okMsg : "Failed: " + j.error);
+    setTimeout(refresh, 800);
+  } catch (e) { toast("Couldn't reach the dashboard program"); }
+}
+
+const touched = () => { lastTouched = Date.now(); };
+
+// Amps: apply 1.5 s after the last button tap, or on Enter / leaving the box. Only while charging.
+function applyAmps() {
+  clearTimeout(ampsTimer);
+  if (!charging) return;
+  const a = Math.round(+$("ampsIn").value);
+  if (!(a >= 1 && a <= maxA)) { toast(`Enter 1 to ${maxA} A`); return; }
+  touched();
+  send({ action: "current", amps: a }, autoActive ? `Set to ${a} A. EV override on.` : `Current set to ${a} A`);
+}
+function scheduleAmps() { if (!charging) return; touched(); clearTimeout(ampsTimer); ampsTimer = setTimeout(applyAmps, 1500); }
+
+$("minus").onclick = () => { if (!charging) return; setAmpsUI(+$("ampsIn").value - 1); scheduleAmps(); };
+$("plus").onclick = () => { if (!charging) return; setAmpsUI(+$("ampsIn").value + 1); scheduleAmps(); };
+document.querySelectorAll(".presets button").forEach(b => b.onclick = () => { if (!charging) return; setAmpsUI(+b.dataset.a); scheduleAmps(); });
+$("ampsIn").addEventListener("input", () => { touched(); clearTimeout(ampsTimer); });
+$("ampsIn").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("ampsIn").blur(); } });
+$("ampsIn").addEventListener("change", applyAmps);   // fires on Enter (via blur) or leaving the box
+
+$("startBtn").onclick = () => send({ action: "start" }, autoActive ? "Start sent. EV override on." : "Start sent");
+$("stopBtn").onclick = () => send({ action: "stop" }, autoActive ? "Stop sent. EV override on." : "Stop sent");
+
+// Auto settings
+async function saveSettings(body, okMsg) {
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    toast(j.ok ? okMsg : "Failed: " + j.error);
+    setTimeout(refresh, 500);
+  } catch (e) { toast("Couldn't reach the dashboard program"); }
+}
+$("autoOn").addEventListener("change", e => saveSettings({ enabled: e.target.checked }, e.target.checked ? "Auto on" : "Auto off"));
+$("resumeBtn").onclick = () => saveSettings({ enabled: true }, "Auto resumed");
+let pwMin = null, maxSet = null, winSet = null, winChoices = [3, 5, 10];
+function showSettings() {
+  $("pwMinVal").textContent = pwMin == null ? "--" : pwMin + "%";
+  $("maxAVal").textContent = maxSet == null ? "--" : maxSet + " A";
+  $("winVal").textContent = winSet == null ? "--" : winSet + " min";
+}
+function scheduleSettings() {
+  settingsTouched = Date.now();
+  showSettings();
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(() => saveSettings({ pw_min: pwMin, max_amps: maxSet, window_min: winSet }, "Settings saved"), 1500);
+}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+$("pwMinDown").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.ceil(pwMin / 5) * 5 - 5, 0, 100); scheduleSettings(); };
+$("pwMinUp").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.floor(pwMin / 5) * 5 + 5, 0, 100); scheduleSettings(); };
+$("maxADown").onclick = () => { if (maxSet == null) return; maxSet = clamp(maxSet - 1, 6, maxA); scheduleSettings(); };
+$("maxAUp").onclick = () => { if (maxSet == null) return; maxSet = clamp(maxSet + 1, 6, maxA); scheduleSettings(); };
+const winStep = d => { if (winSet == null) return; const i = winChoices.indexOf(winSet); winSet = winChoices[clamp((i < 0 ? 1 : i) + d, 0, winChoices.length - 1)]; scheduleSettings(); };
+$("winDown").onclick = () => winStep(-1);
+$("winUp").onclick = () => winStep(1);
+
+// Logs
+async function loadLogs() {
+  try {
+    const days = await (await fetch("/api/logs", { cache: "no-store" })).json();
+    const sel = $("logDay"), keep = sel.value, today = new Date().toLocaleDateString("en-CA");
+    sel.innerHTML = days.length
+      ? days.map((d, i) => `<option value="${d.date}">${d.date === today ? "Today (so far)" : d.date}</option>`).join("")
+      : "<option value=''>No logs yet</option>";
+    if (keep && days.some(d => d.date === keep)) sel.value = keep;
+    updateLogLinks();
+  } catch (e) {}
+}
+function updateLogLinks() {
+  const d = $("logDay").value;
+  $("logView").href = d ? `/plot?date=${d}` : "#";
+  $("logDl").href = d ? `/logs/${d}.csv?download=1` : "#";
+}
+$("logDay").addEventListener("change", updateLogLinks);
+loadLogs();
+setInterval(loadLogs, 60000);
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

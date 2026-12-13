@@ -1,0 +1,6 @@
+{
+  "tesla_email": "you@example.com",
+  "eviqo_email": "you@example.com",
+  "eviqo_password": "your-eviqo-password",
+  "port": 8080
+}
