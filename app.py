@@ -105,6 +105,24 @@ tesla = {
 }
 
 
+BALANCE_TOLERANCE_W = 150  # home use must equal solar + Powerwall + grid within this
+
+
+def check_reading(r):
+    """Return None if a Tesla reading looks complete and consistent, else a short reason.
+    On a bad connection pypowerwall can return some fields as None or 0; those must not reach
+    the controller (a false 0 for Powerwall and grid looks like spare solar)."""
+    missing = [k for k, v in r.items() if v is None]
+    if missing:
+        return "missing " + ", ".join(missing)
+    if r["home_w"] <= 0:
+        return "home use is 0"   # a house always draws something; all-zero readings are failures
+    gap = r["home_w"] - (r["solar_w"] + r["battery_w"] + r["grid_w"])
+    if abs(gap) > BALANCE_TOLERANCE_W:
+        return f"numbers don't add up by {gap:.0f} W"
+    return None
+
+
 def tesla_loop():
     os.chdir(HERE)  # pypowerwall looks for its login files in the current folder
     pw = None
@@ -124,8 +142,9 @@ def tesla_loop():
             if time.time() - last_export_check > EXPORT_SETTING_POLL_SECONDS:
                 tesla["grid_export"] = pw.get_grid_export()
                 last_export_check = time.time()
-            if all(v is None for v in readings.values()):
-                raise RuntimeError("no data returned")
+            problem = check_reading(readings)
+            if problem:
+                raise RuntimeError(f"bad reading ({problem})")
             tesla.update(readings)
             tesla["last_update"] = time.time()
             if tesla["error"]:

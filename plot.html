@@ -49,7 +49,10 @@
     <h1 style="flex-basis:100%">Day plot</h1>
     <select id="day" style="flex:1"></select>
     <a class="btn" id="raw" target="_blank">Raw data</a>
-    <label class="btn" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="smooth">Smooth</label>
+    <label class="btn" style="display:flex;align-items:center;gap:8px" title="Rolling median of the power lines. 0 = off.">
+      <span id="smoothLbl" style="white-space:nowrap;min-width:9.5em">Smoothing: off</span>
+      <input type="range" id="smooth" min="0" max="15" step="1" value="0" style="width:110px">
+    </label>
   </header>
   <div class="summary" id="summary"></div>
   <div id="msg">Loading…</div>
@@ -152,12 +155,17 @@ function summarize() {
   s.lastChild.remove();
 }
 
-// ---------- optional smoothing: 5-minute rolling median of the power lines ----------
-// Removes 1-2 minute spikes (microwave, kettle) so the underlying pattern shows.
-const SMOOTH_H = 5 / 60;
+// ---------- optional smoothing: rolling median of the power lines (slider, 0 = off) ----------
+// Removes spikes shorter than about half the window (microwave, kettle) so the underlying pattern shows.
+function smoothMinutes() { return +$("smooth").value; }
+function updateSmoothLabel() {
+  const m = smoothMinutes();
+  $("smoothLbl").textContent = m ? `Smoothing: ${m} min` : "Smoothing: off";
+}
 function median(a) { const b = a.slice().sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
 function applySmoothing() {
-  if (!$("smooth").checked) { rows = rawRows; return; }
+  const SMOOTH_H = smoothMinutes() / 60;
+  if (!SMOOTH_H) { rows = rawRows; return; }
   const keys = ["solar", "car", "home", "flow", "gridImp"];
   let lo = 0, hi = 0;
   rows = rawRows.map((r, i) => {
@@ -344,11 +352,21 @@ function hide() {
 }
 
 $("day").addEventListener("change", () => { hoverIdx = null; hide(); loadDay(); });
-try { $("smooth").checked = localStorage.getItem("smooth") === "1"; } catch (e) {}
-$("smooth").addEventListener("change", () => {
-  try { localStorage.setItem("smooth", $("smooth").checked ? "1" : "0"); } catch (e) {}
-  if (!rawRows.length) return;
-  hoverIdx = null; hide(); applySmoothing(); summarize(); draw();
+try {
+  let saved = localStorage.getItem("smoothMin");
+  if (saved === null && localStorage.getItem("smooth") === "1") saved = "5";   // old on/off setting
+  if (saved !== null) $("smooth").value = saved;
+} catch (e) {}
+updateSmoothLabel();
+let smoothFrame = null;
+$("smooth").addEventListener("input", () => {
+  updateSmoothLabel();
+  try { localStorage.setItem("smoothMin", $("smooth").value); } catch (e) {}
+  if (!rawRows.length || smoothFrame) return;
+  smoothFrame = requestAnimationFrame(() => {   // redraw at most once per frame while dragging
+    smoothFrame = null;
+    hoverIdx = null; hide(); applySmoothing(); summarize(); draw();
+  });
 });
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => rows.length > 1 && draw(), 150); });
 loadDays();

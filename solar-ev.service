@@ -1,0 +1,18 @@
+# systemd service for the Raspberry Pi: starts the program at boot and restarts it after a crash.
+# Install: sudo cp solar-ev.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now solar-ev
+# If your Pi username isn't "jacob", change it in the three places below.
+
+[Unit]
+Description=Solar EV charging
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=jacob
+WorkingDirectory=/home/jacob/solar-ev
+ExecStart=/home/jacob/solar-ev/venv/bin/python -u app.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
