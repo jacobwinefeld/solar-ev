@@ -43,7 +43,7 @@ OWN_ECHO_S = 10           # ignore "changed in EVIQO app" messages this soon aft
 DITHER_LIMIT = 60         # amp-seconds; keeps the whole-amp alternation from winding up
 CAR_FULL_NO_DRAW_S = 60   # charger on but the car drawing under NO_DRAW_A this long = car is full
 CAR_FULL_AFTER_START_S = 120  # ...but only this long after a start (the car ramps up from 0 at first)
-NO_DRAW_A = 1.0
+NO_DRAW_A = 5.0           # lowest setting is 6 A (car draws 5.8 A there), so under 5 A = car refusing power; a full Bolt idles at ~1.2 A
 START_REFUSED_S = 120     # after our start command, charger still not charging this long = car refused
 UNASKED_STOP_WAIT_S = 8   # charger left "charging" by itself: wait this long for an app-change message first
 OWN_STOP_GRACE_S = 30     # charging ending this soon after our own stop command is ours, not the car's

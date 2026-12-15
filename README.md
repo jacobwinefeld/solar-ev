@@ -118,7 +118,7 @@ otherwise → stay off
 ### 4. Test result
 Uses the first reading ≥ 45 s after the start where the car draws ≥ 90% of the set current.
 ```
-car draws < 1 A                      → car full (see 6)
+car draws < 5 A                      → car full (see 6)
 no valid reading within 90 s         → stop, retry in 10 min
 rise = solar − solar_before
 rise < min_w                         → stop now (no minimum run), retry in 10 min
@@ -144,7 +144,8 @@ Example: target 14.4 A → about 1.5 min at 14 A, 1 min at 15 A, repeat.
 ### 6. Car full
 ```
 charging ends on its own (status → stopped / plugged in, no stop command from auto, no app change)
-OR car draws < 1 A for 60 s while charging (≥ 2 min after a start)
+OR car draws < 5 A for 60 s while charging (lowest setting 6 A draws 5.8 A) (≥ 2 min after a start)
+   (the car dropped its current on its own; a full Bolt idles at ~1.2 A with status still "charging")
 OR car doesn't start charging within 2 min of a start command
 → car_full: stop, and never start again until the car is unplugged
 ```
