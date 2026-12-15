@@ -51,46 +51,129 @@ The house has solar panels and a Tesla Powerwall 3. Grid export is turned off, s
 
 Neither connection is an official public API. Tesla's is the unofficial Owner API that the Tesla app uses. EVIQO's protocol is undocumented; `eviqo_client.py` is a Python client based on the open-source TypeScript client [tsightler/eviqo](https://github.com/tsightler/eviqo) (MIT license). Either company could change things and break this.
 
-## How it works
+## How auto mode works
 
-Every 20 seconds the program reads solar, home use, Powerwall power and charge %, and grid power from Tesla. A reading is thrown out if any value is missing or the numbers don't add up (home use must equal solar + Powerwall + grid within 150 W), which happens when the internet connection is flaky. The charger reports its status, current setting, and actual draw whenever they change.
+### Inputs
+Every ~20 s from Tesla:
+```
+solar      W
+house      W, including the car
+pw_flow    W   + = Powerwall supplying, − = Powerwall charging
+grid       W   + = importing
+pw         %   Powerwall charge (Tesla updates it only every ~5 min)
+```
+From the charger: status (unplugged / plugged in / charging / stopped), set current, actual draw, voltage.
 
-### When the car is allowed to charge
+A Tesla reading is thrown out if:
+```
+any value missing  OR  house = 0  OR  |house − (solar + pw_flow + grid)| > 150 W
+```
 
-- Auto mode must be on (switch at the top of the dashboard).
-- The Powerwall must be at or above the threshold set on the dashboard (default 80%). Below that, solar goes to the Powerwall first, since the house needs it at night.
-- The car stops if the Powerwall drops 2% below the threshold.
-- While the car charges, the Powerwall is held at 95%, not 100%. That leaves room so late-day sun can still be stored. If it is above 95%, the car is allowed to draw it down slowly (up to 800 W).
+### Derived values
+```
+spare      = car_draw − pw_flow − grid          (= solar − house without the car)
+spare_med  = median(spare over the last 5 min)  ("Response time": 3, 5 or 10 min)
+             skips readings < 45 s after any start or current change (car ramping, Tesla lag)
+             skips exact repeats of the previous reading
+             needs ≥ 4 readings before deciding anything
+min_w      = 6 A × voltage ≈ 1.5 kW              (lowest current the car accepts)
+target_A   = (spare_med + drawdown_w) ÷ voltage, capped at max current (32 A)
+```
+A median ignores anything shorter than about half the window (microwave, kettle, short cloud).
 
-### Choosing the current
+### 1. Gate
+```
+pw ≥ pw_min            → allowed
+pw < pw_min − 2        → not allowed: stop the car if charging, do nothing else
+in between             → unchanged (stops on/off flicker at the line)
+pw_min max = 95
+```
 
-From each Tesla reading, the program works out how much power the car could use: what the car is drawing now, plus whatever is going into the Powerwall (or minus whatever is coming out of it or from the grid).
+### 2. Draw-down (room for late sun)
+A full Powerwall throttles solar and hides it; at 95% it can absorb, so readings show the real surplus.
+```
+pw ≥ 97                → draw-down on
+pw ≤ 95                → draw-down off
+drawdown_w = 800 W  only if draw-down on AND spare_med ≥ min_w  (never on top of fading sun)
+```
 
-Readings jump around when appliances turn on and off or clouds pass, so the program does not react to single readings. It takes the **median** of the last few minutes of readings (the "Response time" setting: 3, 5, or 10 minutes, default 5). A median ignores anything that lasts less than about half that window, like a microwave, a kettle, or a short cloud. It also:
+### 3. Car off: start?
+```
+A. normal start:
+   spare_med ≥ min_w  AND  ≥ 5 min since the last stop
+   → start at floor(target_A)
 
-- skips Tesla readings that are exact repeats of the last one (Tesla's cloud sometimes returns the same data twice)
-- ignores readings for 45 seconds after each change, since the car takes time to ramp and Tesla's numbers lag behind
+B. full-current test (Powerwall full, solar may be throttled):
+   pw ≥ 99
+   AND spare_med < min_w
+   AND |pw_flow + grid| ≤ 400 W        (more = solar already maxed, nothing hidden)
+   AND solar hasn't read 0 for 5 min    (night)
+   AND ≥ 10 min since the last stop for lack of sun
+   → solar_before = median(solar over the last 5 min)
+   → start at max current (32 A ≈ 7.7 kW, more than the panels can give)
 
-The ideal current is that median power divided by the line voltage, limited to the max current setting (default 32 A). The charger only takes whole amps, so if the ideal is 14.4 A, the program switches between 14 and 15 A so the average comes out to about 14.4 A. It changes the current at most once a minute.
+otherwise → stay off
+```
 
-### Starting and stopping
+### 4. Test result
+Uses the first reading ≥ 45 s after the start where the car draws ≥ 90% of the set current.
+```
+car draws < 1 A                      → car full (see 6)
+no valid reading within 90 s         → stop, retry in 10 min
+rise = solar − solar_before
+rise < min_w                         → stop now (no minimum run), retry in 10 min
+rise ≥ min_w                         → spare_test = car_draw − pw_flow − grid
+                                       current = (spare_test + drawdown_w) ÷ voltage, min 6 A
+                                       → normal control (5)
+```
+The rise check measures solar, so an appliance running during the test can't fool it.
 
-- **Starting when the Powerwall is still charging:** the car starts once the median shows at least 6 A worth of spare power (6 A is the lowest current the car accepts).
-- **Starting when the Powerwall is full:** extra solar is being thrown away and no sensor shows how much. So the program starts the car at the max current. The solar inverter then produces as much as it can, the Powerwall covers the rest, and the size of that Powerwall discharge shows how much spare solar there really is. About a minute after starting, the current is set to match in one step.
-- **Stopping:** only after the median has been below 6 A worth of spare power for 5 minutes in a row. A cloud or appliance lasting a few minutes will not stop the car; the Powerwall covers the gap.
-- After starting, the car keeps charging at least 5 minutes. After stopping, it stays off at least 5 minutes. This protects the charger's relay from clicking on and off.
-- If there has been no good Tesla reading for 3 minutes, charging stops as a safety measure.
+### 5. Car charging: normal control
+```
+target_A < 6:
+   hold 6 A (Powerwall covers the shortfall)
+   stop when target_A < 6 for 5 min straight  AND  ≥ 5 min since the start
+target_A ≥ 6:
+   sum += (target_A − set_A) × seconds since the last reading
+   sum > 0 → ceil(target_A),  else → floor(target_A)
+   at most one change per minute
+solar < 10 W for 3 readings in a row → stop now  (while charging, solar can't be throttled, so 0 = dark)
+```
+Example: target 14.4 A → about 1.5 min at 14 A, 1 min at 15 A, repeat.
 
-### Manual control (EV override)
+### 6. Car full
+```
+charging ends on its own (status → stopped / plugged in, no stop command from auto, no app change)
+OR car draws < 1 A for 60 s while charging (≥ 2 min after a start)
+OR car doesn't start charging within 2 min of a start command
+→ car_full: stop, and never start again until the car is unplugged
+```
+`car_full` is saved, so it survives a restart. Turning auto off and on clears it.
 
-Any manual change, from the dashboard's Manual override section or from the EVIQO phone app, pauses auto mode until the car is unplugged or someone taps "Resume auto." The manual current buttons only work while the car is charging; to change the current, start charging first.
+### Always on
+```
+no good Tesla reading for 3 min             → stop
+after any stop                              → off ≥ 5 min
+two start/stop commands                     → ≥ 60 s apart
+manual change (dashboard or EVIQO app)      → EV override: auto pauses until unplugged or "Resume auto"
+program restart                             → no start/stop just for restarting:
+                                              waits up to 3 min for the first Tesla reading,
+                                              keeps charging if pw ≥ pw_min − 2
+```
+Manual current buttons only work while the car is charging.
+
+### Night
+`spare` is negative (house runs off the Powerwall) → no normal start. Solar 0 for 5 min → no test. By morning pw < 99 → normal rules.
+
+### Known gap
+The Powerwall slows its own charging near full (~92% at 4 kW, ~96% at 1.5 kW). In that stretch solar is throttled but pw < 99, so neither start fires (~0.1 kWh/day lost). pw_min ≈ 90 starts the car before it.
 
 ## The dashboard
 
 - **Auto**: on/off switch and what auto mode is doing right now
 - **Home energy**: solar, home use, Powerwall, grid
 - **Charger**: status, current, voltage, this session's energy
-- **History**: pick a day, then Plot (interactive charts, with a smoothing slider) or Download (CSV)
+- **History**: pick a day, then Plot (interactive charts, smoothing slider, Download data) or Download (CSV)
 - **Manual override**: current −/+ and presets, start/stop
 - **Settings**: Powerwall threshold, max current, response time
 - **Activity**: recent events
@@ -102,7 +185,7 @@ Each day's readings are saved to `logs/YYYY-MM-DD.csv` and kept for 30 days.
 | File | What it does |
 |---|---|
 | `app.py` | Main program: reads Tesla, talks to the charger, runs the controller, logs, serves the dashboard |
-| `controller.py` | Auto-mode logic described above. The tuning numbers are at the top of the file |
+| `controller.py` | Auto-mode logic described above. All the numbers are at the top of the file |
 | `eviqo_client.py` | Connection to the EVIQO charger |
 | `dashboard.html`, `plot.html` | Web pages for the dashboard and the day plot |
 | `solar-ev.service` | Tells the Pi's systemd to start the program at boot and restart it after a crash |

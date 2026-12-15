@@ -49,7 +49,10 @@
   .amps input[type=number] {
     width: 80px; font-size: 22px; font-weight: 600; text-align: center; padding: 8px 6px;
     border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink);
+    -moz-appearance: textfield; appearance: textfield;   /* no built-in up/down arrows */
   }
+  .amps input[type=number]::-webkit-inner-spin-button,
+  .amps input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   input[type=range] { width: 100%; margin: 14px 0 6px; accent-color: var(--accent); }
   button {
     font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 11px 14px; cursor: pointer;
@@ -258,8 +261,9 @@ function render(d) {
   $("autoState").className = "state" + (A.paused ? " paused" : "");
   $("resumeBtn").style.display = A.enabled && A.paused ? "" : "none";
   winChoices = A.window_choices || winChoices;
+  if (A.pw_min_max != null) pwMinMax = A.pw_min_max;
   if (Date.now() - settingsTouched > 5000) { pwMin = A.pw_min; maxSet = A.max_amps; winSet = A.window_min; showSettings(); }
-  $("fixedVals").textContent = `Fixed in controller.py: room for late sun ${A.room_pct}% (the Powerwall is held at ${Math.max(A.pw_min, 100 - A.room_pct)}% while the car charges), minimum current ${A.min_amps} A.`;
+  $("fixedVals").textContent = `Fixed in controller.py: room for late sun ${A.room_pct}% (the Powerwall is held at ${100 - A.room_pct}% while the car charges, so the setting above goes up to ${A.pw_min_max}%), minimum current ${A.min_amps} A.`;
   $("manualHint").textContent = !charging
     ? (autoActive ? "Tap Start charging to take over from auto (EV override until the car is unplugged). The current can be set once charging."
                   : "Tap Start charging, then set the current. Changes apply automatically.")
@@ -325,7 +329,7 @@ async function saveSettings(body, okMsg) {
 }
 $("autoOn").addEventListener("change", e => saveSettings({ enabled: e.target.checked }, e.target.checked ? "Auto on" : "Auto off"));
 $("resumeBtn").onclick = () => saveSettings({ enabled: true }, "Auto resumed");
-let pwMin = null, maxSet = null, winSet = null, winChoices = [3, 5, 10];
+let pwMin = null, maxSet = null, winSet = null, winChoices = [3, 5, 10], pwMinMax = 95;
 function showSettings() {
   $("pwMinVal").textContent = pwMin == null ? "--" : pwMin + "%";
   $("maxAVal").textContent = maxSet == null ? "--" : maxSet + " A";
@@ -338,8 +342,8 @@ function scheduleSettings() {
   settingsTimer = setTimeout(() => saveSettings({ pw_min: pwMin, max_amps: maxSet, window_min: winSet }, "Settings saved"), 1500);
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-$("pwMinDown").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.ceil(pwMin / 5) * 5 - 5, 0, 100); scheduleSettings(); };
-$("pwMinUp").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.floor(pwMin / 5) * 5 + 5, 0, 100); scheduleSettings(); };
+$("pwMinDown").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.ceil(pwMin / 5) * 5 - 5, 0, pwMinMax); scheduleSettings(); };
+$("pwMinUp").onclick = () => { if (pwMin == null) return; pwMin = clamp(Math.floor(pwMin / 5) * 5 + 5, 0, pwMinMax); scheduleSettings(); };
 $("maxADown").onclick = () => { if (maxSet == null) return; maxSet = clamp(maxSet - 1, 6, maxA); scheduleSettings(); };
 $("maxAUp").onclick = () => { if (maxSet == null) return; maxSet = clamp(maxSet + 1, 6, maxA); scheduleSettings(); };
 const winStep = d => { if (winSet == null) return; const i = winChoices.indexOf(winSet); winSet = winChoices[clamp((i < 0 ? 1 : i) + d, 0, winChoices.length - 1)]; scheduleSettings(); };

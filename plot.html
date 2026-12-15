@@ -48,7 +48,7 @@
     <a href="/" style="text-decoration:none">← Dashboard</a>
     <h1 style="flex-basis:100%">Day plot</h1>
     <select id="day" style="flex:1"></select>
-    <a class="btn" id="raw" target="_blank">Raw data</a>
+    <a class="btn" id="dl">Download data</a>
     <label class="btn" style="display:flex;align-items:center;gap:8px" title="Rolling median of the power lines. 0 = off.">
       <span id="smoothLbl" style="white-space:nowrap;min-width:9.5em">Smoothing: off</span>
       <input type="range" id="smooth" min="0" max="15" step="1" value="0" style="width:110px">
@@ -125,11 +125,12 @@ async function loadDays() {
 async function loadDay() {
   const d = $("day").value;
   history.replaceState(null, "", `/plot?date=${d}`);
-  $("raw").href = `/logs/${d}.csv`;
+  $("dl").href = `/logs/${d}.csv?download=1`;
   $("msg").style.display = ""; $("msg").textContent = "Loading…"; $("charts").style.display = "none";
   const r = await fetch(`/logs/${d}.csv`, { cache: "no-store" });
   if (!r.ok) { $("msg").textContent = "Couldn't load that day."; return; }
   rawRows = parseCSV(await r.text());
+  addLevelLine(rawRows);
   applySmoothing();
   if (rows.length < 2) { $("msg").textContent = "Not enough data for this day yet."; return; }
   $("msg").style.display = "none"; $("charts").style.display = "";
@@ -211,6 +212,37 @@ function axes(svg, X, t0, t1, H, top, bottom, yTicks, Y, fmt) {
   }
 }
 
+// Tesla reports the Powerwall % only every ~5 min, in steps. Draw it as straight lines
+// between the moments it changed (a smooth climb) instead of a staircase.
+function addLevelLine(rs) {
+  const anchors = [];
+  let prev = null;
+  rs.forEach((r, i) => {
+    if (r.level == null) return;
+    const gap = i > 0 && r.t - rs[i - 1].t > 0.05;
+    if (prev == null || gap) {
+      if (prev != null) anchors.push(prev);           // end of the segment before the gap
+      anchors.push(i);
+    } else if (r.level !== rs[prev].level) anchors.push(i);
+    prev = i;
+  });
+  if (prev != null && anchors[anchors.length - 1] !== prev) anchors.push(prev);
+  rs.forEach(r => { r.levelLine = null; });
+  for (let k = 0; k + 1 < anchors.length; k++) {
+    const a = rs[anchors[k]], b = rs[anchors[k + 1]];
+    const gapBetween = rs.slice(anchors[k] + 1, anchors[k + 1] + 1).some((r, j) =>
+      r.t - rs[anchors[k] + j].t > 0.05);
+    for (let i = anchors[k]; i <= anchors[k + 1]; i++) {
+      const r = rs[i];
+      if (r.level == null) continue;
+      if (gapBetween) { r.levelLine = r.level; continue; }
+      const f = b.t === a.t ? 0 : (r.t - a.t) / (b.t - a.t);
+      r.levelLine = a.level + f * (b.level - a.level);
+    }
+  }
+  if (anchors.length === 1) rs[anchors[0]].levelLine = rs[anchors[0]].level;
+}
+
 function pathFor(X, Y, key) {
   let d = "", pen = false;
   for (let i = 0; i < rows.length; i++) {
@@ -285,7 +317,7 @@ function draw() {
       { key: "solar", color: "--solar" }, { key: "car", color: "--car" }, { key: "home", color: "--home" },
     ], pMax, pMax > 8 ? 4 : 2, v => v, 0, { gridArea: true, events: true }),
     flowChart($("cFlow"), 130),
-    lineChart($("cLevel"), 130, [{ key: "level", color: "--pw" }],
+    lineChart($("cLevel"), 130, [{ key: "levelLine", color: "--pw" }],
       100, 25, v => v, Math.max(0, Math.floor(Math.min(...rows.map(r => r.level ?? 100)) / 25) * 25)),
   ];
   charts.forEach(c => bindHover(c));
